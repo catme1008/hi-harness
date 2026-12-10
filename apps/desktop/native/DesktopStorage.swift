@@ -1,6 +1,75 @@
 import Darwin
 import Foundation
 
+enum DesktopTemporaryDirectoryError: LocalizedError, Equatable {
+    case unavailable(reason: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable(let reason):
+            return "System user temporary directory is unavailable (\(reason))."
+        }
+    }
+}
+
+// Resolves macOS's per-user temporary directory via confstr instead of trusting an inherited TMPDIR.
+enum DesktopTemporaryDirectory {
+    static func resolve(provider: () -> String? = systemUserTempPath) throws -> URL {
+        guard let raw = provider(), !raw.isEmpty else {
+            throw DesktopTemporaryDirectoryError.unavailable(reason: "confstr_failed")
+        }
+        return try validate(path: raw)
+    }
+
+    static func systemUserTempPath() -> String? {
+        let size = confstr(_CS_DARWIN_USER_TEMP_DIR, nil, 0)
+        guard size > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        let written = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+        guard written > 0, written <= buffer.count else { return nil }
+        let path = String(cString: buffer)
+        return path.isEmpty ? nil : path
+    }
+
+    static func validate(path: String) throws -> URL {
+        guard path.hasPrefix("/") else {
+            throw DesktopTemporaryDirectoryError.unavailable(reason: "not_absolute")
+        }
+        let trailing = path.reversed().prefix(while: { $0 == "/" }).count
+        let trimmed = path.count > 1 && trailing > 0 ? String(path.dropLast(trailing)) : path
+        let target = trimmed.isEmpty ? "/" : trimmed
+        var linkInfo = stat()
+        guard lstat(target, &linkInfo) == 0 else {
+            throw DesktopTemporaryDirectoryError.unavailable(reason: "missing_or_inaccessible")
+        }
+        guard (linkInfo.st_mode & S_IFMT) == S_IFDIR else {
+            throw DesktopTemporaryDirectoryError.unavailable(reason: "not_directory")
+        }
+        guard faccessat(AT_FDCWD, target, R_OK | W_OK | X_OK, AT_EACCESS) == 0 else {
+            throw DesktopTemporaryDirectoryError.unavailable(reason: "not_writable")
+        }
+        return URL(fileURLWithPath: target, isDirectory: true)
+    }
+
+    static func sanitizedProcessEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        provider: () -> String? = systemUserTempPath
+    ) throws -> [String: String] {
+        var env = base
+        env["TMPDIR"] = try resolve(provider: provider).path
+        return env
+    }
+
+    @discardableResult
+    static func ensureProcessEnvironment(provider: () -> String? = systemUserTempPath) throws -> URL {
+        let directory = try resolve(provider: provider)
+        guard setenv("TMPDIR", directory.path, 1) == 0 else {
+            throw DesktopTemporaryDirectoryError.unavailable(reason: "setenv_failed")
+        }
+        return directory
+    }
+}
+
 // Only the native host that owns a file can supply cleanup candidates.
 struct DesktopStorageFile: Hashable, Sendable {
     let url: URL

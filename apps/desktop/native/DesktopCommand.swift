@@ -36,14 +36,19 @@ struct CodexCliProgress: Decodable {
 }
 
 enum DesktopCommand {
-    static func commandEnvironment(resources: URL, shellPath: String) -> [String: String] {
+    static func commandEnvironment(
+        resources: URL,
+        shellPath: String,
+        temporaryDirectory: () throws -> URL = { try DesktopTemporaryDirectory.resolve() }
+    ) throws -> [String: String] {
         let original = ProcessInfo.processInfo.environment
         var env: [String: String] = [:]
-        // Preserve OS/proxy configuration, not developer HH_*/API credentials or Node injection flags.
-        for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
+        // Preserve OS/proxy configuration, not developer HH_*/API credentials, external TMPDIR, or Node injection flags.
+        for key in ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
             if let value = original[key] { env[key] = value }
         }
         env["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
+        env["TMPDIR"] = try temporaryDirectory().path
         env["PATH"] = [resources.appendingPathComponent("bin").path, shellPath, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].filter { !$0.isEmpty }.joined(separator: ":")
         return env
     }

@@ -72,6 +72,7 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
             };
             start.Environment.Remove("NODE_OPTIONS");
             start.Environment.Remove("NODE_PATH");
+            PrivateStorage.ApplySystemTempEnvironment(start);
             start.Environment["HH_WINDOWS_SECRET_HELPER"] = Environment.ProcessPath;
             object? argument = null;
             if (login) {
@@ -124,6 +125,7 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
                 };
                 host.Environment.Remove("NODE_OPTIONS");
                 host.Environment.Remove("NODE_PATH");
+                PrivateStorage.ApplySystemTempEnvironment(host);
                 host.Environment["HH_WINDOWS_SECRET_HELPER"] = Environment.ProcessPath;
                 foreach (var arg in new[] { entry, command, data, resources })
                     host.ArgumentList.Add(arg);

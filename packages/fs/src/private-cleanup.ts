@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
-import { lstat, open, realpath, rm } from 'node:fs/promises';
+import { lstat, open, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { resolveCanonicalPath } from './local.js';
 import { renameAfterUnlock } from './rename.js';
@@ -8,20 +8,37 @@ import { renameAfterUnlock } from './rename.js';
 export interface PrivatePathIdentity {
   readonly location: string;
   readonly fileKey: string | undefined;
+  /** Reboot-stable decimal inode string (`stat.ino`), or `undefined` when unavailable. */
+  readonly inode: string | undefined;
+  /** Creation time in milliseconds (`stat.birthtimeNs / 1_000_000n`) when exposed by the filesystem. */
+  readonly birthtimeMs: number | undefined;
+  /** Reboot-stable inode identity (`ino:<inode>`) used for cleanup proofs across restarts. */
+  readonly cleanupFileKey: string | undefined;
   readonly kind: 'directory' | 'file';
 }
 
 export interface VerifyAndCleanupPrivateDirectoryOptions {
   readonly targetPath: string;
   readonly expectedFileKey: string;
+  /** ISO timestamp when the cleanup proof was captured; rejects paths created after `capturedAt`. */
+  readonly capturedAt?: string;
   readonly activeProtectedPaths: readonly string[];
 }
 
 export interface VerifyAndCleanupPrivateFileOptions {
   readonly targetPath: string;
   readonly expectedFileKey: string;
+  /** ISO timestamp when the cleanup proof was captured; rejects paths created after `capturedAt`. */
+  readonly capturedAt?: string;
   readonly activeProtectedPaths: readonly string[];
   readonly sidecarSuffixes?: readonly string[];
+}
+
+export interface CleanupAbandonedStagedTargetOptions {
+  readonly targetPath: string;
+  readonly expectedKind: 'directory' | 'file';
+  readonly expectedFileKey: string;
+  readonly capturedAt?: string;
 }
 
 export interface PrivateDirectoryCleanupResult {
@@ -38,6 +55,98 @@ export function computeStableFileKey(stat: BigIntStats): string | undefined {
     return `${stat.dev.toString(10)}:${stat.ino.toString(10)}`;
   }
   return undefined;
+}
+
+const CAPTURED_AT_CLOCK_SKEW_MS = 5_000;
+const POSITIVE_DECIMAL_RE = /^[1-9][0-9]*$/;
+
+function computeInode(stat: BigIntStats): string | undefined {
+  return stat.ino > 0n ? stat.ino.toString(10) : undefined;
+}
+
+function computeBirthtimeMs(stat: BigIntStats): number | undefined {
+  return stat.birthtimeNs > 0n ? Number(stat.birthtimeNs / 1_000_000n) : undefined;
+}
+
+function computeCleanupFileKey(stat: BigIntStats): string | undefined {
+  const inode = computeInode(stat);
+  // Exclude st_dev because APFS/macOS dynamically reassigns BSD device IDs across reboots.
+  return inode ? `ino:${inode}` : undefined;
+}
+
+/**
+ * Extracts the non-zero decimal inode from any supported cleanup proof key format:
+ * - unified reboot-stable format: `ino:<inode>`
+ * - legacy pre-v2 format: `<dev>:<inode>`
+ * - v2 format: `v2:<dev>:<inode>:<birthtimeNs>`
+ */
+export function extractPrivatePathInode(fileKey: string | undefined): string | undefined {
+  if (typeof fileKey !== 'string' || fileKey.length === 0 || fileKey.startsWith('fallback:')) {
+    return undefined;
+  }
+  const parts = fileKey.split(':');
+  let rawInode: string | undefined;
+  if (parts.length === 2 && parts[0] === 'ino') {
+    rawInode = parts[1];
+  } else if (parts.length === 2 && /^[0-9]+$/.test(parts[0]!)) {
+    rawInode = parts[1];
+  } else if (
+    parts.length === 4 &&
+    parts[0] === 'v2' &&
+    /^[0-9]+$/.test(parts[1]!) &&
+    /^[0-9]+$/.test(parts[3]!)
+  ) {
+    rawInode = parts[2];
+  }
+  if (!rawInode || !POSITIVE_DECIMAL_RE.test(rawInode)) {
+    return undefined;
+  }
+  return rawInode;
+}
+
+/**
+ * Verifies a path's identity against a persisted cleanup proof using two reboot-stable invariants:
+ * 1. Inode match (`identity.inode === expectedInode`), ignoring reboot-volatile `st_dev`.
+ * 2. When `capturedAt` is supplied and the filesystem exposes `birthtimeMs`, ensures the path
+ *    existed at or before `capturedAt` (blocking post-capture inode reuse).
+ */
+export function verifyCleanupProofIdentity(
+  identity: PrivatePathIdentity,
+  expectedFileKey: string,
+  capturedAt?: string,
+): string | undefined {
+  const expectedInode = extractPrivatePathInode(expectedFileKey);
+  if (!expectedInode || !identity.inode) {
+    return 'unstable_file_key';
+  }
+  if (identity.inode !== expectedInode) {
+    return 'file_key_mismatch';
+  }
+  if (capturedAt !== undefined) {
+    const capturedAtMs = Date.parse(capturedAt);
+    if (!Number.isFinite(capturedAtMs)) {
+      return 'unstable_file_key';
+    }
+    if (
+      identity.birthtimeMs !== undefined &&
+      identity.birthtimeMs > capturedAtMs + CAPTURED_AT_CLOCK_SKEW_MS
+    ) {
+      return 'file_key_mismatch';
+    }
+  }
+  return undefined;
+}
+
+async function checkSameMountAsParent(
+  targetStat: BigIntStats,
+  parentDir: string,
+): Promise<'cross_device_mount' | null> {
+  if (targetStat.dev === 0n) return null;
+  const parentStat = await lstat(parentDir, { bigint: true });
+  if (parentStat.dev !== 0n && parentStat.dev !== targetStat.dev) {
+    return 'cross_device_mount';
+  }
+  return null;
 }
 
 function checkPosixOwnershipAndMode(
@@ -129,9 +238,16 @@ export async function identifyPrivatePath(targetPath: string): Promise<PrivatePa
     throw new Error('Private path inode changed during identification');
   }
 
+  const inode = computeInode(canonicalStat);
+  const birthtimeMs =
+    canonicalStat.birthtimeNs === stat.birthtimeNs ? computeBirthtimeMs(canonicalStat) : undefined;
+
   return {
     location: canonicalPath,
     fileKey: computeStableFileKey(canonicalStat),
+    inode,
+    birthtimeMs,
+    cleanupFileKey: computeCleanupFileKey(canonicalStat),
     kind,
   };
 }
@@ -144,12 +260,12 @@ export async function identifyPrivatePath(targetPath: string): Promise<PrivatePa
 export async function verifyAndCleanupPrivateDirectory(
   options: VerifyAndCleanupPrivateDirectoryOptions,
 ): Promise<PrivateDirectoryCleanupResult> {
-  const { targetPath, expectedFileKey, activeProtectedPaths } = options;
+  const { targetPath, expectedFileKey, capturedAt, activeProtectedPaths } = options;
 
   if (typeof expectedFileKey !== 'string' || expectedFileKey.length === 0) {
     return { status: 'blocked', reason: 'missing_file_key' };
   }
-  if (expectedFileKey.startsWith('fallback:')) {
+  if (!extractPrivatePathInode(expectedFileKey)) {
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
   if (typeof targetPath !== 'string' || !isAbsolute(targetPath)) {
@@ -172,7 +288,7 @@ export async function verifyAndCleanupPrivateDirectory(
   if (!stat.isDirectory()) {
     return { status: 'blocked', reason: 'not_a_directory' };
   }
-  if (computeStableFileKey(stat) === undefined) {
+  if (computeCleanupFileKey(stat) === undefined) {
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
 
@@ -194,6 +310,10 @@ export async function verifyAndCleanupPrivateDirectory(
   const parentDir = dirname(canonicalTarget);
   if (parentDir === canonicalTarget) {
     return { status: 'blocked', reason: 'root_path_rejected' };
+  }
+  const dirMountFailure = await checkSameMountAsParent(stat, parentDir);
+  if (dirMountFailure) {
+    return { status: 'blocked', reason: dirMountFailure };
   }
 
   for (const protectedPath of activeProtectedPaths) {
@@ -222,11 +342,9 @@ export async function verifyAndCleanupPrivateDirectory(
   if (identity.kind !== 'directory') {
     return { status: 'blocked', reason: 'not_a_directory' };
   }
-  if (identity.fileKey === undefined) {
-    return { status: 'blocked', reason: 'unstable_file_key' };
-  }
-  if (identity.fileKey !== expectedFileKey) {
-    return { status: 'blocked', reason: 'file_key_mismatch' };
+  const keyFailure = verifyCleanupProofIdentity(identity, expectedFileKey, capturedAt);
+  if (keyFailure) {
+    return { status: 'blocked', reason: keyFailure };
   }
 
   // Stage to a sibling directory before recursive removal to close TOCTOU swap windows.
@@ -251,13 +369,18 @@ export async function verifyAndCleanupPrivateDirectory(
     };
   }
 
-  if (stagedIdentity.fileKey === undefined) {
+  if (stagedIdentity.kind !== 'directory') {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
-    return { status: 'blocked', reason: 'unstable_file_key' };
+    return { status: 'blocked', reason: 'not_a_directory' };
   }
-  if (stagedIdentity.fileKey !== expectedFileKey) {
+  const stagedFailure = verifyCleanupProofIdentity(stagedIdentity, expectedFileKey, capturedAt);
+  if (stagedFailure) {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
-    return { status: 'blocked', reason: 'file_key_changed_during_cleanup' };
+    return {
+      status: 'blocked',
+      reason:
+        stagedFailure === 'file_key_mismatch' ? 'file_key_changed_during_cleanup' : stagedFailure,
+    };
   }
 
   await rm(stagedPath, { recursive: true, force: false });
@@ -286,12 +409,12 @@ function isSafeSidecarSuffix(suffix: string): boolean {
 export async function verifyAndCleanupPrivateFile(
   options: VerifyAndCleanupPrivateFileOptions,
 ): Promise<PrivateDirectoryCleanupResult> {
-  const { targetPath, expectedFileKey, activeProtectedPaths } = options;
+  const { targetPath, expectedFileKey, capturedAt, activeProtectedPaths } = options;
 
   if (typeof expectedFileKey !== 'string' || expectedFileKey.length === 0) {
     return { status: 'blocked', reason: 'missing_file_key' };
   }
-  if (expectedFileKey.startsWith('fallback:')) {
+  if (!extractPrivatePathInode(expectedFileKey)) {
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
   if (typeof targetPath !== 'string' || !isAbsolute(targetPath)) {
@@ -314,7 +437,7 @@ export async function verifyAndCleanupPrivateFile(
   if (!stat.isFile()) {
     return { status: 'blocked', reason: 'not_a_file' };
   }
-  if (computeStableFileKey(stat) === undefined) {
+  if (computeCleanupFileKey(stat) === undefined) {
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
 
@@ -336,6 +459,10 @@ export async function verifyAndCleanupPrivateFile(
   const parentDir = dirname(canonicalTarget);
   if (parentDir === canonicalTarget) {
     return { status: 'blocked', reason: 'root_path_rejected' };
+  }
+  const fileMountFailure = await checkSameMountAsParent(stat, parentDir);
+  if (fileMountFailure) {
+    return { status: 'blocked', reason: fileMountFailure };
   }
 
   const canonicalProtectedPaths: string[] = [];
@@ -366,11 +493,9 @@ export async function verifyAndCleanupPrivateFile(
   if (identity.kind !== 'file') {
     return { status: 'blocked', reason: 'not_a_file' };
   }
-  if (identity.fileKey === undefined) {
-    return { status: 'blocked', reason: 'unstable_file_key' };
-  }
-  if (identity.fileKey !== expectedFileKey) {
-    return { status: 'blocked', reason: 'file_key_mismatch' };
+  const keyFailure = verifyCleanupProofIdentity(identity, expectedFileKey, capturedAt);
+  if (keyFailure) {
+    return { status: 'blocked', reason: keyFailure };
   }
 
   // Stage to a sibling file in the same parent directory before unlinking to close TOCTOU swap windows.
@@ -399,13 +524,14 @@ export async function verifyAndCleanupPrivateFile(
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
     return { status: 'blocked', reason: 'not_a_file' };
   }
-  if (stagedIdentity.fileKey === undefined) {
+  const stagedFailure = verifyCleanupProofIdentity(stagedIdentity, expectedFileKey, capturedAt);
+  if (stagedFailure) {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
-    return { status: 'blocked', reason: 'unstable_file_key' };
-  }
-  if (stagedIdentity.fileKey !== expectedFileKey) {
-    await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
-    return { status: 'blocked', reason: 'file_key_changed_during_cleanup' };
+    return {
+      status: 'blocked',
+      reason:
+        stagedFailure === 'file_key_mismatch' ? 'file_key_changed_during_cleanup' : stagedFailure,
+    };
   }
 
   await rm(stagedPath, { force: false });
@@ -456,4 +582,60 @@ export async function verifyAndCleanupPrivateFile(
 
   await fsyncDirectoryIfSupported(parentDir).catch(() => undefined);
   return { status: 'cleaned' };
+}
+
+/**
+ * Finishes removing an orphaned `.cleanup-*` / `.cleanup-file-*` sibling left behind if the
+ * process crashed between atomic staging rename and recursive removal. Only deletes a staged
+ * entry whose kind and `(inode, capturedAt)` proof match the persisted cleanup proof.
+ */
+export async function cleanupAbandonedStagedCleanupTarget(
+  options: CleanupAbandonedStagedTargetOptions,
+): Promise<boolean> {
+  const { targetPath, expectedKind, expectedFileKey, capturedAt } = options;
+  if (!isAbsolute(targetPath) || !extractPrivatePathInode(expectedFileKey)) {
+    return false;
+  }
+  const canonicalTarget = await resolveCanonicalPath(targetPath);
+  const parentDir = dirname(canonicalTarget);
+  if (parentDir === canonicalTarget) return false;
+
+  const prefix = expectedKind === 'file' ? '.cleanup-file-' : '.cleanup-';
+  let entries: string[];
+  try {
+    entries = await readdir(parentDir);
+  } catch {
+    return false;
+  }
+
+  let removedAny = false;
+  for (const name of entries) {
+    if (!name.startsWith(prefix)) continue;
+    if (expectedKind === 'directory' && name.startsWith('.cleanup-file-')) continue;
+    const candidatePath = join(parentDir, name);
+    let matched = false;
+    try {
+      const stat = await lstat(candidatePath, { bigint: true });
+      if (stat.isSymbolicLink()) continue;
+      if (expectedKind === 'directory' ? !stat.isDirectory() : !stat.isFile()) continue;
+      if ((await checkSameMountAsParent(stat, parentDir)) !== null) continue;
+      const identity = await identifyPrivatePath(candidatePath);
+      if (identity.kind !== expectedKind) continue;
+      if (verifyCleanupProofIdentity(identity, expectedFileKey, capturedAt) !== undefined) {
+        continue;
+      }
+      matched = true;
+    } catch {
+      // Leave mismatched or inaccessible entries untouched.
+      continue;
+    }
+    if (matched) {
+      await rm(candidatePath, { recursive: expectedKind === 'directory', force: false });
+      removedAny = true;
+    }
+  }
+  if (removedAny) {
+    await fsyncDirectoryIfSupported(parentDir).catch(() => undefined);
+  }
+  return removedAny;
 }

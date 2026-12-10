@@ -124,7 +124,7 @@ function seedRichLegacyV1Database(filePath) {
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     const info = migrateLegacyV1(db);
-    assert.equal(info.schemaVersion, 35);
+    assert.equal(info.schemaVersion, 37);
 
     db.exec('BEGIN IMMEDIATE');
 
@@ -1359,6 +1359,7 @@ test('E2E 2: 2-instance v2->v2 VACUUM INTO init, HybridPeerQueue spill/GC, onlin
     peerQueueOptions: {
       queueDir,
       maxMemoryBytes: 512,
+      hardMemoryCapBytes: 32_768,
       segmentTargetBytes: 1024,
       revertMemoryRatio: 0.5,
     },
@@ -1591,8 +1592,8 @@ test('E2E 2: 2-instance v2->v2 VACUUM INTO init, HybridPeerQueue spill/GC, onlin
           retainHours: 24,
           cleanupProof: {
             targetPath: activePrimaryIdentity.location,
-            fileKey: activePrimaryIdentity.fileKey,
-            capturedAt: nowIso(),
+            fileKey: activePrimaryIdentity.cleanupFileKey,
+            capturedAt: new Date().toISOString(),
           },
           updatedAt: mutatedAt,
         },

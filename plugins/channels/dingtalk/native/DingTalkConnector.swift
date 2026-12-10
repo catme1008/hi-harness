@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor final class DingTalkConnector {
     private let directory: URL
-    private let environment: [String: String]
+    private let environment: @MainActor () throws -> [String: String]
     private static let downloadTimeout = 300
 
     enum Phase: String {
@@ -35,7 +35,7 @@ import Foundation
     private var installGeneration = UUID()
     private var installWaiters: [UUID: Waiter] = [:]
 
-    init(directory: URL, environment: [String: String]) {
+    init(directory: URL, environment: @escaping @MainActor () throws -> [String: String]) {
         self.directory = directory
         self.environment = environment
     }
@@ -46,8 +46,9 @@ import Foundation
         if FileManager.default.isExecutableFile(atPath: managedCLI.path) { return true }
         guard installWaiters[id] == nil else { throw BridgeError(code: "conflict") }
         if installation == nil {
+            let env = try environment()
             installProgress = Progress(phase: .downloading, limit: Self.downloadTimeout)
-            beginInstall()
+            beginInstall(env: env)
         }
         return try await withCheckedThrowingContinuation { completion in
             installWaiters[id] = Waiter(identity: identity, report: report, completion: completion)
@@ -114,10 +115,10 @@ import Foundation
         }
     }
 
-    private func beginInstall() {
+    private func beginInstall(env: [String: String]) {
         let generation = UUID()
         installGeneration = generation
-        let target = managedCLI, env = environment, downloadTimeout = Self.downloadTimeout
+        let target = managedCLI, downloadTimeout = Self.downloadTimeout
         let task = Task.detached(priority: .utility) {
             do {
                 #if arch(arm64)
@@ -173,13 +174,15 @@ import Foundation
 
 @MainActor func dingTalkChannelActions(_ config: CollectorConfig) -> DesktopChannelAction {
     let directory = config.channelDirectories?["dingtalk"].map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: config.queuePath).deletingLastPathComponent().appendingPathComponent("dingtalk")
-    var env = DesktopCommand.commandEnvironment(
-        resources: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"),
-        shellPath: ProcessInfo.processInfo.environment["PATH"] ?? "")
-    #if !HH_STANDALONE_CLIENT
-    if let installed = CollectorApp.installed { env = installed.runtime.environment }
-    #endif
-    let dingTalk = DingTalkConnector(directory: directory, environment: env)
+    let environment: @MainActor () throws -> [String: String] = {
+        #if !HH_STANDALONE_CLIENT
+        if let installed = CollectorApp.installed { return try installed.runtime.commandEnvironment() }
+        #endif
+        return try DesktopCommand.commandEnvironment(
+            resources: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"),
+            shellPath: ProcessInfo.processInfo.environment["PATH"] ?? "")
+    }
+    let dingTalk = DingTalkConnector(directory: directory, environment: environment)
     return { host, method, input in
         let revision = host.identity.revision
         guard let rawId = input["attemptId"] as? String, let id = UUID(uuidString: rawId) else {

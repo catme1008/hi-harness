@@ -29,6 +29,7 @@ import {
   type NestInterceptor,
 } from '@nestjs/common';
 import { finalize } from 'rxjs';
+import { isPrivateTempDirectoryError } from '@hh/fs';
 import { createLogger } from '@hh/observability';
 import { projectAttention } from '@hh/notifications';
 import {
@@ -138,14 +139,28 @@ export function respond(response: ServerResponse, status: number, value: unknown
   response.end(JSON.stringify(value));
 }
 export function publicError(error: unknown, requestId: string) {
-  return error instanceof ApplicationError
-    ? {
-        code: error.code,
-        message: error.message,
-        requestId,
-        retryable: error.code === 'unavailable',
-      }
-    : { code: 'internal_error', message: 'Internal server error', requestId, retryable: false };
+  if (error instanceof ApplicationError) {
+    return {
+      code: error.code,
+      message: error.message,
+      requestId,
+      retryable: error.code === 'unavailable',
+    };
+  }
+  if (isPrivateTempDirectoryError(error)) {
+    return {
+      code: 'unavailable',
+      message: error.code,
+      requestId,
+      retryable: true,
+    };
+  }
+  return {
+    code: 'internal_error',
+    message: 'Internal server error',
+    requestId,
+    retryable: false,
+  };
 }
 export async function authenticated(
   deps: GatewayDependencies,
@@ -260,9 +275,17 @@ export class ApiErrorFilter implements ExceptionFilter {
         },
       });
     } else {
-      respond(response, error instanceof ApplicationError ? statusCodes[error.code] : 500, {
-        error: publicError(error, request.requestId),
-      });
+      respond(
+        response,
+        error instanceof ApplicationError
+          ? statusCodes[error.code]
+          : isPrivateTempDirectoryError(error)
+            ? statusCodes.unavailable
+            : 500,
+        {
+          error: publicError(error, request.requestId),
+        },
+      );
       if (!(error instanceof ApplicationError)) {
         log.error('http.unhandled_error', {
           requestId: request.requestId,

@@ -163,6 +163,7 @@ internal sealed class PetAppearance
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
         start.Environment.Remove("NODE_OPTIONS");
         start.Environment.Remove("NODE_PATH");
+        PrivateStorage.ApplySystemTempEnvironment(start);
         start.ArgumentList.Add(Path.Combine(resources, "pet-sheet.mjs"));
         using var process = Process.Start(start)!;
         using var stop = token.Register(() => { try { process.Kill(); } catch (InvalidOperationException) { } });

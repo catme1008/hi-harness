@@ -54,6 +54,39 @@ test(
   },
 );
 
+test(
+  'Windows desktop resolves system user temporary directory instead of forwarding external TEMP/TMP/TMPDIR',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-windows-temp-dir-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await copyFile('tests/desktop/windows-temp-directory.cs', join(dir, 'Program.cs'));
+    await copyFile(
+      'apps/desktop/native-windows/HH.Desktop.Windows/PrivateStorage.cs',
+      join(dir, 'PrivateStorage.cs'),
+    );
+    await copyFile(
+      'apps/desktop/native-windows/HH.Desktop.Windows/WindowsEdition.cs',
+      join(dir, 'WindowsEdition.cs'),
+    );
+    const project = join(dir, 'Check.csproj');
+    await writeFile(
+      project,
+      `<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+      <TargetFramework>net10.0-windows</TargetFramework>
+      <UseWPF>true</UseWPF>
+      <OutputType>Exe</OutputType>
+      <Nullable>enable</Nullable>
+    </PropertyGroup>
+  </Project>`,
+    );
+    execFileSync('dotnet', ['run', '--project', project], { stdio: 'inherit' });
+  },
+);
+
 test('Windows client bridge forwards Runtime, grouped task and Goal draft requests', async (t) => {
   const start = async (handler) => {
     const server = createServer(handler).listen(0, '127.0.0.1');

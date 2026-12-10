@@ -123,7 +123,14 @@ enum InstalledError: LocalizedError {
     init(resources: URL, directory: URL, usesManagedCodex: Bool = Bundle.main.object(forInfoDictionaryKey: "HHManagedCodex") as? Bool == true) {
         self.resources = resources; self.directory = directory; self.usesManagedCodex = usesManagedCodex
     }
-    var environment: [String: String] { DesktopCommand.commandEnvironment(resources: resources, shellPath: "") }
+    func commandEnvironment() throws -> [String: String] {
+        do { return try DesktopCommand.commandEnvironment(resources: resources, shellPath: "") }
+        catch {
+            throw InstalledError.message(
+                DesktopLanguage.text("无法访问系统用户临时目录，请检查系统权限后重试。", "The system user temporary directory is unavailable. Check system permissions and try again."),
+                reason: "desktop_temp_dir_unavailable")
+        }
+    }
     func decisionProviders() throws -> Any {
         let data = try Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any], let providers = value["decisionProviders"] as? [[String: Any]] else {
@@ -317,8 +324,8 @@ enum InstalledError: LocalizedError {
     func decisionDefaults() throws -> InstalledSettings.Decision {
         try JSONDecoder().decode(DesktopDefaults.self, from: Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))).decision
     }
-    private func codexEnvironment(isolated: Bool) -> [String: String] {
-        var env = environment
+    private func codexEnvironment(isolated: Bool) throws -> [String: String] {
+        var env = try commandEnvironment()
         if isolated { env["CODEX_HOME"] = directory.appendingPathComponent("codex-home").path }
         return env
     }
@@ -326,7 +333,7 @@ enum InstalledError: LocalizedError {
         guard loginProcess == nil else { throw HarnessSetupError(code: "conflict") }
         let process = Process(); process.executableURL = URL(fileURLWithPath: path)
         process.arguments = stagingHome == nil ? ["login"] : ["-c", "cli_auth_credentials_store=\"file\"", "login"]
-        var env = codexEnvironment(isolated: isolated)
+        var env = try codexEnvironment(isolated: isolated)
         if let stagingHome { env["CODEX_HOME"] = stagingHome.path }
         process.environment = env
         process.currentDirectoryURL = directory
@@ -451,7 +458,7 @@ enum InstalledError: LocalizedError {
     private func host(_ command: String, input: Data? = nil, timeoutSeconds: Int = 40, onLaunch: (@MainActor () -> Void)? = nil, onOutputLine: (@MainActor (String) -> Void)? = nil) async throws -> Data {
         let args = [resources.appendingPathComponent("app/dist/desktop.js").path, command, directory.path, resources.path]
         let result = try await DesktopCommand.command(resources.appendingPathComponent("bin/node").path, args,
-            env: environment, input: input, mergeError: false, timeoutSeconds: timeoutSeconds, onLaunch: onLaunch, onOutputLine: onOutputLine)
+            env: try commandEnvironment(), input: input, mergeError: false, timeoutSeconds: timeoutSeconds, onLaunch: onLaunch, onOutputLine: onOutputLine)
         guard result.code == 0 else {
             if result.output.contains("desktop_decision_token_required") {
                 throw InstalledError.message(DesktopLanguage.text("请填写当前判断模型的 Token；切换服务后需要重新填写。", "Enter a token for the current decision model. Enter it again after changing services."))
@@ -493,7 +500,7 @@ enum InstalledError: LocalizedError {
         lifetimePipe = lifetime
         do {
             let started = ContinuousClock.now
-            var launchEnvironment = environment
+            var launchEnvironment = try commandEnvironment()
             launchEnvironment["HH_DESKTOP_START_STARTED_AT"] = String(Int64(Date().timeIntervalSince1970 * 1000))
             process.environment = launchEnvironment
             try process.run(); child = process

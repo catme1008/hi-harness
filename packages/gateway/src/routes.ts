@@ -1,4 +1,5 @@
 import { withModelUsageSource } from '@hh/model-usage';
+import { isPrivateTempDirectoryError } from '@hh/fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
@@ -546,7 +547,9 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
       const code =
         error instanceof ChannelError || error instanceof ApplicationError
           ? error.code
-          : 'unavailable';
+          : isPrivateTempDirectoryError(error)
+            ? error.code
+            : 'unavailable';
       send(
         code === 'invalid_input' || code === 'invalid_request'
           ? 400
@@ -562,7 +565,8 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
                     ? 413
                     : code === 'unavailable' ||
                         code === 'unknown_outcome' ||
-                        code === 'cli_install_failed'
+                        code === 'cli_install_failed' ||
+                        code === 'temp_dir_unavailable'
                       ? 503
                       : 409,
         { error: code },

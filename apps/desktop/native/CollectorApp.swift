@@ -184,6 +184,28 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         return Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
     }
     static func main() {
+        // Replace any inherited external TMPDIR with the OS per-user temporary directory before threads start.
+        do { _ = try DesktopTemporaryDirectory.ensureProcessEnvironment() }
+        catch {
+            NSLog("System user temporary directory is unavailable: %@", error.localizedDescription)
+            let cliSubmode = CommandLine.arguments.dropFirst().first == DesktopRelaunch.command
+                || CommandLine.arguments.dropFirst().first == "--finish-desktop-update"
+                || CommandLine.arguments.contains("--check-for-updates")
+            if !cliSubmode {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.regular)
+                app.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.alertStyle = .critical
+                alert.messageText = DesktopLanguage.text("无法启动 hi harness", "Could not start hi harness")
+                alert.informativeText = DesktopLanguage.text(
+                    "无法访问系统用户临时目录，请检查系统权限后重试。",
+                    "The system user temporary directory is unavailable. Check system permissions and try again.")
+                alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
+                alert.runModal()
+            }
+            exit(1)
+        }
         if CommandLine.arguments.dropFirst().first == DesktopRelaunch.command {
             Task { exit(await DesktopRelaunch.relaunch(arguments: Array(CommandLine.arguments.dropFirst(2)))) }
             RunLoop.main.run(); return

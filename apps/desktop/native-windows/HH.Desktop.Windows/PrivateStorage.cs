@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -8,6 +9,49 @@ namespace HH.Desktop.Windows;
 
 internal static class PrivateStorage
 {
+    internal static string SystemTemporaryDirectory(Func<string>? localAppDataProvider = null)
+    {
+        var localAppData = (localAppDataProvider ?? (() => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)))();
+        if (string.IsNullOrWhiteSpace(localAppData) || !Path.IsPathFullyQualified(localAppData))
+            throw new IOException("system_temp_dir_unavailable");
+        var temp = Path.Combine(localAppData, "Temp");
+        try
+        {
+            if (!Directory.Exists(temp))
+                throw new IOException("system_temp_dir_unavailable");
+            if ((File.GetAttributes(temp) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("system_temp_dir_unavailable");
+            var probe = Path.Combine(temp, ".hh-temp-check-" + Guid.NewGuid().ToString("N"));
+            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            return temp;
+        }
+        catch (IOException error) when (error.Message == "system_temp_dir_unavailable")
+        {
+            throw;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException("system_temp_dir_unavailable", error);
+        }
+    }
+
+    internal static void ApplySystemTempEnvironment(ProcessStartInfo start, Func<string>? localAppDataProvider = null)
+    {
+        var temp = SystemTemporaryDirectory(localAppDataProvider);
+        start.Environment["TEMP"] = temp;
+        start.Environment["TMP"] = temp;
+        start.Environment.Remove("TMPDIR");
+    }
+
+    internal static string EnsureProcessTempEnvironment(Func<string>? localAppDataProvider = null)
+    {
+        var temp = SystemTemporaryDirectory(localAppDataProvider);
+        Environment.SetEnvironmentVariable("TEMP", temp);
+        Environment.SetEnvironmentVariable("TMP", temp);
+        Environment.SetEnvironmentVariable("TMPDIR", null);
+        return temp;
+    }
+
     internal static string Root(bool installed)
     {
         var name = WindowsEdition.Workspace == "public" ? "hiharness" : "HH";

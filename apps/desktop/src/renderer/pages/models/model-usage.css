@@ -42,6 +42,9 @@
   min-height: 40px;
   font-size: 14px;
 }
+.model-usage-panel.hh-underline-tabs > .usage-page-tabs .tabs__indicator {
+  background-color: var(--blue);
+}
 .usage-report {
   display: grid;
   gap: 16px;
@@ -55,66 +58,95 @@
   min-width: 0;
   padding-block-start: 12px;
 }
-.background-budget-card {
-  border: var(--hh-card-border-width) solid var(--line);
-  border-radius: 14px;
-  padding: 16px;
-  margin-bottom: 20px;
+.background-budget-panel {
+  min-inline-size: 0;
+  padding-block: 6px 12px;
 }
-.background-budget-card h3 {
+.usage-section-heading.budget-heading {
+  align-items: flex-start;
+}
+.budget-heading h3 {
   margin: 0;
-  font-size: 16px;
+  padding-block: 6px;
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+}
+.budget-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 6px;
 }
 .background-budget-notice a {
   color: var(--blue);
 }
-.budget-totals {
+.budget-total {
   display: flex;
   flex-wrap: wrap;
-  gap: 24px;
-  margin: 12px 0;
+  align-items: baseline;
+  column-gap: 10px;
+  margin-block: 4px 12px;
+  overflow-wrap: anywhere;
 }
-.budget-totals strong {
-  display: block;
-  font-size: 24px;
+.budget-total strong {
+  font-size: clamp(26px, 4vw, 34px);
+  line-height: 1.2;
+}
+.budget-total > span {
+  color: var(--muted);
+  font-size: var(--hh-font-size-base);
 }
 .budget-progress {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
 }
 .budget-progress progress {
+  appearance: none;
   flex: 1;
   min-width: 0;
-  accent-color: var(--blue);
+  block-size: 5px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line);
 }
-.budget-details {
-  font-size: 12px;
+.budget-progress progress::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--line);
 }
-.budget-details > div {
+.budget-progress progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--blue);
+}
+.budget-progress progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--blue);
+}
+.budget-reset {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 0;
-}
-.budget-details dt {
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-block: 12px 5px;
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
 }
-.budget-details dd {
-  margin: 0;
-  overflow-wrap: anywhere;
+.budget-reset time {
+  color: var(--ink);
 }
 .budget-level {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 500;
 }
 .budget-level::before {
   content: '';
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -122,33 +154,38 @@
 }
 .budget-level-normal {
   color: var(--success-soft-foreground);
-  background: var(--success-soft);
 }
 .budget-level-restrained {
   color: var(--warning-soft-foreground);
-  background: var(--warning-soft);
 }
 .budget-level-conservative,
 .budget-level-exhausted {
   color: var(--danger-soft-foreground);
-  background: var(--danger-soft);
+}
+.background-budget-panel .budget-scope {
+  margin: 0;
+}
+.budget-settings-heading {
+  margin-block: 18px 0;
+  padding-block-start: 14px;
+  border-block-start: var(--hh-divider-width) solid var(--line);
+  font-size: var(--hh-font-size-base);
+  font-weight: 600;
 }
 .budget-form {
   display: flex;
   flex-direction: column;
-  margin-top: 24px;
 }
 .budget-setting-row {
   padding-inline: 0;
-  border-block-start: var(--hh-divider-width) solid transparent;
-  background: var(--settings-divider-pattern) top / 100% var(--hh-divider-width) no-repeat
-    border-box;
+  border-block-start: var(--hh-divider-width) solid var(--line);
 }
-.background-budget-card .budget-setting-row .settings-form-label {
-  font-size: var(--hh-font-size-base);
+.budget-form > .budget-setting-row:first-child {
+  border-block-start: 0;
 }
-.budget-limit-select {
-  inline-size: max-content;
+.budget-limit-select,
+.budget-setting-row .settings-time-picker {
+  inline-size: var(--settings-select-width);
   min-inline-size: 0;
   max-inline-size: 100%;
 }
@@ -184,8 +221,36 @@
 }
 .budget-form-actions {
   display: flex;
-  justify-content: flex-end;
-  padding: 16px 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 6px 12px;
+}
+.budget-form-actions .usage-note {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+.budget-form-actions button {
+  margin-inline-start: auto;
+}
+.budget-breakdown {
+  margin-block-start: 8px;
+  border-block-start: var(--hh-divider-width) solid var(--line);
+}
+.budget-breakdown.ui-disclosure > summary {
+  justify-content: flex-start;
+  gap: 8px;
+  min-block-size: 40px;
+  padding-inline: 2px;
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+}
+.budget-breakdown > summary::after {
+  order: -1;
+}
+.budget-balance {
+  margin-block: 4px;
+  font-size: var(--hh-font-size-sm);
 }
 .budget-coverage {
   display: flex;

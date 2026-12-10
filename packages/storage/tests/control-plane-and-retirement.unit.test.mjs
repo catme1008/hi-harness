@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -66,6 +76,9 @@ function createFakeBackend(id, options = {}) {
     },
     writer: {
       async apply(batch) {
+        if (options.onApply) {
+          await options.onApply(batch);
+        }
         if (options.applyDelayMs) {
           await new Promise((resolve) => setTimeout(resolve, options.applyDelayMs));
         }
@@ -81,6 +94,9 @@ function createFakeBackend(id, options = {}) {
       return { ok: !closed };
     },
     async close() {
+      if (options.onClose) {
+        await options.onClose();
+      }
       closed = true;
     },
     isClosed() {
@@ -142,8 +158,8 @@ async function createControlPlaneFixture(rootDir, options = {}) {
         owned: true,
         cleanupProof: {
           targetPath: primaryIdentity.location,
-          fileKey: primaryIdentity.fileKey,
-          capturedAt: nowIso(),
+          fileKey: primaryIdentity.cleanupFileKey,
+          capturedAt: new Date().toISOString(),
         },
         updatedAt: nowIso(),
       },
@@ -156,8 +172,8 @@ async function createControlPlaneFixture(rootDir, options = {}) {
         owned: true,
         cleanupProof: {
           targetPath: peerIdentity.location,
-          fileKey: peerIdentity.fileKey,
-          capturedAt: nowIso(),
+          fileKey: peerIdentity.cleanupFileKey,
+          capturedAt: new Date().toISOString(),
         },
         updatedAt: nowIso(),
       },
@@ -235,12 +251,12 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
 
       const identity = await identifyPrivatePath(targetDir);
       assert.equal(identity.kind, 'directory');
-      assert.ok(identity.fileKey.length > 0);
+      assert.ok(identity.cleanupFileKey.length > 0);
 
       // Symlink target is blocked and untouched.
       const symlinkOutcome = await verifyAndCleanupPrivateDirectory({
         targetPath: symlinkPath,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(symlinkOutcome.status, 'blocked');
@@ -250,7 +266,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Protected path overlap (exact match and ancestor) is blocked.
       const overlapExact = await verifyAndCleanupPrivateDirectory({
         targetPath: protectedDir,
-        expectedFileKey: (await identifyPrivatePath(protectedDir)).fileKey,
+        expectedFileKey: (await identifyPrivatePath(protectedDir)).cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(overlapExact.status, 'blocked');
@@ -259,7 +275,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       const rootIdentity = await identifyPrivatePath(rootDir);
       const overlapAncestor = await verifyAndCleanupPrivateDirectory({
         targetPath: rootDir,
-        expectedFileKey: rootIdentity.fileKey,
+        expectedFileKey: rootIdentity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(overlapAncestor.status, 'blocked');
@@ -270,7 +286,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
         await chmod(targetDir, 0o755);
         const modeOutcome = await verifyAndCleanupPrivateDirectory({
           targetPath: targetDir,
-          expectedFileKey: identity.fileKey,
+          expectedFileKey: identity.cleanupFileKey,
           activeProtectedPaths: [protectedDir],
         });
         assert.equal(modeOutcome.status, 'blocked');
@@ -281,7 +297,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Mismatched fileKey is blocked.
       const wrongKeyOutcome = await verifyAndCleanupPrivateDirectory({
         targetPath: targetDir,
-        expectedFileKey: 'wrong:filekey',
+        expectedFileKey: `ino:${BigInt(identity.inode) + 1n}`,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(wrongKeyOutcome.status, 'blocked');
@@ -291,7 +307,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Valid proof succeeds and removes target while keeping protectedDir intact.
       const cleaned = await verifyAndCleanupPrivateDirectory({
         targetPath: targetDir,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(cleaned.status, 'cleaned');
@@ -301,7 +317,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Missing directory reports missing cleanly.
       const missing = await verifyAndCleanupPrivateDirectory({
         targetPath: targetDir,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(missing.status, 'missing');
@@ -583,8 +599,9 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
         // Advance past minimum 1h retention window so cleanup reaches proof verification.
         fixture.advanceMs(1 * HOUR_MS);
 
-        // Replace peerDir with a brand new directory at the same path (different inode/fileKey!).
-        await rm(fixture.peerDir, { recursive: true, force: true });
+        // Keep the old directory to prevent inode reuse in the replacement fixture.
+        const originalPeerDir = path.join(rootDir, 'original-peer');
+        await rename(fixture.peerDir, originalPeerDir);
         await mkdir(fixture.peerDir, { mode: 0o700 });
         await writeFile(path.join(fixture.peerDir, 'important-new-data.txt'), 'keep me\n', {
           mode: 0o600,
@@ -600,7 +617,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
             }),
           (err) => err instanceof ApplicationError && err.code === 'conflict',
         );
-        // Recreated directory MUST still exist and instance stays retired with blocked reason.
+        assert.equal(await pathExists(path.join(originalPeerDir, 'marker.txt')), true);
         assert.equal(await pathExists(path.join(fixture.peerDir, 'important-new-data.txt')), true);
         const afterMismatch = await fixture.controller.execute({ action: 'list' });
         const peerAfterMismatch = afterMismatch.snapshot.instances.find(
@@ -1186,8 +1203,8 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
               cleanupProof: {
                 kind: 'directory',
                 targetPath: v2Identity.location,
-                fileKey: v2Identity.fileKey,
-                capturedAt: nowIso(),
+                fileKey: v2Identity.cleanupFileKey,
+                capturedAt: new Date().toISOString(),
               },
               updatedAt: nowIso(),
             },
@@ -1204,8 +1221,8 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
               cleanupProof: {
                 kind: 'file',
                 targetPath: v1Identity.location,
-                fileKey: v1Identity.fileKey,
-                capturedAt: nowIso(),
+                fileKey: v1Identity.cleanupFileKey,
+                capturedAt: new Date().toISOString(),
               },
               updatedAt: nowIso(),
             },
@@ -1311,8 +1328,8 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
               cleanupProof: {
                 kind: 'file',
                 targetPath: v1File,
-                fileKey: v1Identity.fileKey,
-                capturedAt: nowIso(),
+                fileKey: v1Identity.cleanupFileKey,
+                capturedAt: new Date().toISOString(),
               },
               updatedAt: nowIso(),
             },
@@ -1569,6 +1586,183 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
           'expected max+1 sequence allocation (003) after 002 was dismissed',
         );
       } finally {
+        await manager.close();
+      }
+    });
+  });
+
+  it("defers destructive disk cleanup while a detached backend's quarantined write or deferred close is still pending", async () => {
+    await withTempDir(async (dir) => {
+      let currentMs = Date.parse('2026-12-08T00:00:00.000Z');
+      const nowMs = () => currentMs;
+      const nowIso = () => new Date(currentMs).toISOString();
+      const HOUR_MS = 60 * 60 * 1000;
+
+      const primaryDir = await createPrivateInstanceDir(dir, 'drain-primary');
+      const peerDir = await createPrivateInstanceDir(dir, 'drain-peer');
+      const primaryIdentity = await identifyPrivatePath(primaryDir);
+      const peerIdentity = await identifyPrivatePath(peerDir);
+      const layoutPath = path.join(dir, 'db.json');
+
+      const topology = await TopologyCoordinator.load({
+        layoutPath,
+        persistInitialLayout: true,
+        now: nowIso,
+        initialLayout: {
+          configRevision: 1,
+          primaryStorageId: 'inst-primary',
+          instances: [
+            {
+              id: 'inst-primary',
+              format: 'sqlite',
+              formatVersion: 2,
+              config: { rootDir: primaryDir },
+              state: 'active',
+              owned: true,
+              cleanupProof: {
+                targetPath: primaryIdentity.location,
+                fileKey: primaryIdentity.cleanupFileKey,
+                capturedAt: new Date().toISOString(),
+              },
+              updatedAt: nowIso(),
+            },
+            {
+              id: 'inst-peer',
+              format: 'sqlite',
+              formatVersion: 1,
+              config: { rootDir: peerDir },
+              state: 'active',
+              owned: true,
+              cleanupProof: {
+                targetPath: peerIdentity.location,
+                fileKey: peerIdentity.cleanupFileKey,
+                capturedAt: new Date().toISOString(),
+              },
+              updatedAt: nowIso(),
+            },
+          ],
+        },
+      });
+
+      let applyStartedResolve;
+      const applyStarted = new Promise((r) => {
+        applyStartedResolve = r;
+      });
+      let releaseApply;
+      const applyGate = new Promise((r) => {
+        releaseApply = r;
+      });
+      let closeStartedResolve;
+      const closeStarted = new Promise((r) => {
+        closeStartedResolve = r;
+      });
+      let releaseClose;
+      const closeGate = new Promise((r) => {
+        releaseClose = r;
+      });
+
+      const primaryBackend = createFakeBackend('inst-primary', { formatVersion: 2 });
+      const peerBackend = createFakeBackend('inst-peer', {
+        formatVersion: 1,
+        async onApply() {
+          applyStartedResolve();
+          await applyGate;
+        },
+        async onClose() {
+          closeStartedResolve();
+          await closeGate;
+        },
+      });
+      topology.registerBackend(primaryBackend);
+      topology.registerBackend(peerBackend);
+
+      const manager = new StorageManager({ topology, now: nowIso, nowMs });
+      const retirement = createStorageRetirementManager({
+        topology,
+        peerQueue: manager.peerQueue,
+        nowMs,
+        nowIso,
+      });
+      const controller = createStorageInstancesController({
+        manager,
+        formats: createTestFormats(),
+        retirement,
+        nowMs,
+        nowIso,
+      });
+
+      try {
+        // Trigger an in-flight peer apply() so unregistering the peer puts it into quarantine.
+        await manager.peerQueue.enqueue({
+          batchId: 'b-quarantine-1',
+          streamKey: 'shared',
+          committedAt: nowIso(),
+          mutations: [],
+        });
+        await applyStarted;
+
+        // Immediately retire inst-peer while apply() is still in-flight: must not block retirement.
+        const retired = await retirement.scheduleRetirement('inst-peer', {
+          delayed: false,
+          schedule: { delayHours: 0, retainHours: 1 },
+        });
+        assert.equal(retired.state, 'retired');
+        assert.equal(retirement.isBackendDrainPending('inst-peer'), true);
+
+        // Advance past retention window so cleanupAt is due.
+        currentMs += 2 * HOUR_MS;
+
+        // Phase A: Quarantined apply() is still pending -> cleanup must be deferred without blocking lifecycle lock.
+        const snapPhaseA = (await controller.execute({ action: 'list' })).snapshot;
+        const viewPhaseA = snapPhaseA.instances.find((item) => item.id === 'inst-peer');
+        assert.equal(viewPhaseA?.actions.includes('cleanup'), false);
+        assert.equal((await retirement.executeDueRetirements()).length, 0);
+        await assert.rejects(
+          () => retirement.cleanupRetiredInstance('inst-peer', { now: currentMs }),
+          (error) =>
+            error instanceof ApplicationError &&
+            error.code === 'conflict' &&
+            /draining or closing/i.test(error.message),
+        );
+        assert.equal(topology.getInstance('inst-peer')?.cleanupBlockedReason, undefined);
+        assert.equal(await pathExists(path.join(peerDir, 'marker.txt')), true);
+
+        // Phase B: Release quarantined apply(); deferred backend.close() starts and stays pending.
+        releaseApply();
+        await closeStarted;
+        assert.equal(retirement.isBackendDrainPending('inst-peer'), true);
+        const snapPhaseB = (await controller.execute({ action: 'list' })).snapshot;
+        const viewPhaseB = snapPhaseB.instances.find((item) => item.id === 'inst-peer');
+        assert.equal(viewPhaseB?.actions.includes('cleanup'), false);
+        assert.equal((await retirement.executeDueRetirements()).length, 0);
+        await assert.rejects(
+          () => retirement.cleanupRetiredInstance('inst-peer', { now: currentMs }),
+          (error) =>
+            error instanceof ApplicationError &&
+            error.code === 'conflict' &&
+            /draining or closing/i.test(error.message),
+        );
+        assert.equal(await pathExists(path.join(peerDir, 'marker.txt')), true);
+
+        // Phase C: Release deferred backend.close() -> cleanup becomes eligible and succeeds cleanly!
+        releaseClose();
+        for (let i = 0; i < 50 && retirement.isBackendDrainPending('inst-peer'); i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(retirement.isBackendDrainPending('inst-peer'), false);
+        assert.equal(peerBackend.isClosed(), true);
+
+        const snapPhaseC = (await controller.execute({ action: 'list' })).snapshot;
+        const viewPhaseC = snapPhaseC.instances.find((item) => item.id === 'inst-peer');
+        assert.equal(viewPhaseC?.actions.includes('cleanup'), true);
+
+        const cleaned = await retirement.executeDueRetirements();
+        assert.equal(cleaned.length, 1);
+        assert.equal(cleaned[0]?.state, 'cleaned');
+        assert.equal(await pathExists(peerDir), false);
+      } finally {
+        releaseApply();
+        releaseClose();
         await manager.close();
       }
     });

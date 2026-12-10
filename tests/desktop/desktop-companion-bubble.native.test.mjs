@@ -182,6 +182,9 @@ test(
         process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
         ...[
           'DesktopLanguage',
+          'DesktopStorage',
+          'DesktopEdition',
+          'RuntimeLog',
           'CompanionState',
           'CompanionView',
           'CompanionSprite',

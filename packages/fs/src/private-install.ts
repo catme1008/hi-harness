@@ -1,44 +1,74 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, mkdir, mkdtemp, open, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { renameAfterUnlock } from './rename.js';
 
+export class PrivateTempDirectoryError extends Error {
+  readonly code = 'temp_dir_unavailable';
+
+  constructor(cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`temp_dir_unavailable: ${detail}`, { cause });
+    this.name = 'PrivateTempDirectoryError';
+  }
+}
+
+export function isPrivateTempDirectoryError(error: unknown): error is PrivateTempDirectoryError {
+  return error instanceof PrivateTempDirectoryError;
+}
+
 /** Create a temporary directory whose children inherit private permissions on Windows. */
 export async function createPrivateTempDirectory(prefix: string): Promise<string> {
   if (!/^[\w-]+$/.test(prefix)) throw new Error('Invalid temporary directory prefix');
-  if (process.platform !== 'win32') return mkdtemp(join(tmpdir(), prefix));
-  const directory = join(tmpdir(), prefix + randomUUID());
-  const powershell = join(
-    process.env.SystemRoot!,
-    'System32/WindowsPowerShell/v1.0/powershell.exe',
-  );
-  await promisify(execFile)(
-    powershell,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
+  if (process.platform !== 'win32') {
+    try {
+      return await mkdtemp(join(tmpdir(), prefix));
+    } catch (error) {
+      throw new PrivateTempDirectoryError(error);
+    }
+  }
+  try {
+    const base = tmpdir();
+    const info = await lstat(base);
+    if (!info.isDirectory() || info.isSymbolicLink())
+      throw new Error('Temporary directory is unavailable');
+    const systemRoot = process.env.SystemRoot;
+    if (!systemRoot) throw new Error('SystemRoot is unavailable');
+    const directory = join(base, prefix + randomUUID());
+    const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    await promisify(execFile)(
+      powershell,
       [
-        "$ErrorActionPreference = 'Stop'",
-        '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
-        '$acl.SetAccessRuleProtection($true, $false)',
-        '$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
-        '$acl.SetOwner($owner)',
-        "$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))",
-        '[void][System.IO.Directory]::CreateDirectory($env:HH_PRIVATE_TEMP_PATH, $acl)',
-      ].join('\n'),
-    ],
-    {
-      windowsHide: true,
-      timeout: 30_000,
-      env: { ...process.env, HH_PRIVATE_TEMP_PATH: directory },
-    },
-  );
-  return directory;
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        [
+          "$ErrorActionPreference = 'Stop'",
+          '$parent = [System.IO.Path]::GetDirectoryName($env:HH_PRIVATE_TEMP_PATH)',
+          "if (-not [System.IO.Directory]::Exists($parent)) { throw 'Temporary directory does not exist' }",
+          "if (([System.IO.File]::GetAttributes($parent) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Temporary directory is a reparse point' }",
+          '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
+          '$acl.SetAccessRuleProtection($true, $false)',
+          '$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+          '$acl.SetOwner($owner)',
+          "$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))",
+          '[void][System.IO.Directory]::CreateDirectory($env:HH_PRIVATE_TEMP_PATH, $acl)',
+        ].join('\n'),
+      ],
+      {
+        windowsHide: true,
+        timeout: 30_000,
+        env: { ...process.env, HH_PRIVATE_TEMP_PATH: directory },
+      },
+    );
+    return directory;
+  } catch (error) {
+    throw new PrivateTempDirectoryError(error);
+  }
 }
 
 /** Isolate temporary state created by a local CLI probe and remove it after completion. */

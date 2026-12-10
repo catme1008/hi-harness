@@ -46,6 +46,9 @@ struct BridgeError: Error { let code: String }
     await exec('swiftc', [
       resolve('apps/desktop/native/PetAppLink.swift'),
       resolve('apps/desktop/native/PetDefinition.swift'),
+      resolve('apps/desktop/native/DesktopStorage.swift'),
+      resolve('apps/desktop/native/DesktopEdition.swift'),
+      resolve('apps/desktop/native/RuntimeLog.swift'),
       source,
       '-o',
       app,
@@ -54,7 +57,10 @@ struct BridgeError: Error { let code: String }
     await mkdir(join(folder, 'assets'), { recursive: true });
     await writeFile(join(folder, 'pet.json'), '{}');
     await writeFile(join(folder, 'assets', 'pet.png'), 'fixture');
-    const result = await exec(app, [folder], { encoding: 'buffer' });
+    const result = await exec(app, [folder], {
+      encoding: 'buffer',
+      env: { ...process.env, TMPDIR: join(root, 'deleted-external-tmpdir') },
+    });
     assert.ok(result.stdout.subarray(0, 2).equals(Buffer.from('PK')));
     await rm(join(folder, 'assets', 'pet.png'));
     await symlink(join(folder, 'pet.json'), join(folder, 'assets', 'pet.png'));

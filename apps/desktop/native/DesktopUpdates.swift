@@ -381,7 +381,7 @@ struct DesktopReleaseChecker {
                 phase = "downloading"; onChange?()
                 var request = URLRequest(url: url, timeoutInterval: 60)
                 request.httpShouldHandleCookies = false
-                let temp = FileManager.default.temporaryDirectory.appendingPathComponent("hh-update-" + id.uuidString)
+                let temp = try DesktopTemporaryDirectory.resolve().appendingPathComponent("hh-update-" + id.uuidString)
                 defer { try? FileManager.default.removeItem(at: temp) }
                 let delegate = UpdateDownload(size: size, destination: temp) { [weak self] percent in
                     Task { @MainActor [weak self] in
@@ -434,6 +434,7 @@ struct DesktopReleaseChecker {
         guard let staged = pendingInstall else { return }
         let process = Process()
         process.executableURL = Bundle.main.executableURL
+        process.environment = try DesktopTemporaryDirectory.sanitizedProcessEnvironment()
         process.arguments = ["--finish-desktop-update", staged.path, String(getpid())] + Array(CommandLine.arguments.dropFirst())
         try process.run()
     }
@@ -579,7 +580,10 @@ private struct DesktopUpdateError: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
     static func display(_ error: Error) -> String {
-        (error as? Self)?.errorDescription
+        if error is DesktopTemporaryDirectoryError {
+            return DesktopLanguage.text("无法访问系统用户临时目录，请检查系统权限后重试。", "The system user temporary directory is unavailable. Check system permissions and try again.")
+        }
+        return (error as? Self)?.errorDescription
             ?? DesktopLanguage.text("更新失败，请稍后重试。", "Could not complete the update. Try again later.")
     }
 }
@@ -807,6 +811,7 @@ enum DesktopUpdateInstaller {
     private static func command(_ executable: String, _ arguments: [String], failure: String) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
+        process.environment = try DesktopTemporaryDirectory.sanitizedProcessEnvironment()
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

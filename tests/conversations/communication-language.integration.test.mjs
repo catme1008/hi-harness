@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { communicationLanguageTool } from '../../apps/runtime-service/dist/bootstrap/conversations/communication-language.js';
+import { configVariableTool } from '../../apps/runtime-service/dist/bootstrap/conversations/config-variable.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import {
   compileConversationContext,
@@ -13,6 +13,7 @@ import {
 } from '../../packages/context/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
 import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
+import { createAgentDirectory } from '../../packages/identity/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { updatePrivateTextFile } from '../../packages/fs/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
@@ -41,10 +42,12 @@ test('explicit language changes use actual user inputs and preserve the PA files
     await store.close();
     await storage.close();
   });
-  const tool = communicationLanguageTool(
-    async () => agent,
+  const { readReplyStyle, changeReplyStyle } = createAgentDirectory(storage);
+  const tool = configVariableTool(
+    { getDefinition: async () => agent, readReplyStyle, changeReplyStyle },
     () => store,
   );
+  const key = 'user.communication.reply_language';
   const main = await store.main(context);
   const goal = await store.goal(context, { goalId: 'goal-id', title: 'Test Goal' });
   const originalUser =
@@ -78,13 +81,13 @@ test('explicit language changes use actual user inputs and preserve the PA files
     }
     throw new Error('Expected a running turn');
   }
-  function apply(origin, language, userQuote) {
+  function apply(origin, value, userQuote) {
     return tool.invoke(context, {
-      name: 'set_communication_language',
+      name: 'manage_config_variable',
       runId: origin.runId,
       callId: randomUUID(),
       origin,
-      input: { language, userQuote },
+      input: { action: 'set', key, value, userQuote },
     });
   }
   async function compile(previousContextSnapshot) {
@@ -109,7 +112,7 @@ test('explicit language changes use actual user inputs and preserve the PA files
   const origin = await send(goal, goalRequest);
   assert.equal((await apply(origin, 'Spanish', 'Not something I said')).isError, true);
   const saved = await apply(origin, 'Spanish', goalRequest);
-  assert.deepEqual(saved.output, { status: 'saved', language: 'Spanish' });
+  assert.deepEqual(saved.output, { status: 'saved', key, value: 'Spanish' });
   assert.equal(saved.isError, false);
   const spanish = await readFile(userFile, 'utf8');
   const linked = await readFile(agentFile, 'utf8');
@@ -180,7 +183,7 @@ test('explicit language changes use actual user inputs and preserve the PA files
 });
 
 test('native sidechat configuration offers the preference tool only to HH-created chats', async () => {
-  const names = ['existing_channel_tool', 'set_communication_language'];
+  const names = ['existing_channel_tool', 'manage_config_variable'];
   const selections = [];
   const context = { scope: { tenantId: 't', accountId: 'a', agentId: 'pa' }, principalId: 'owner' };
   const binding = await createHarnessRuntime({

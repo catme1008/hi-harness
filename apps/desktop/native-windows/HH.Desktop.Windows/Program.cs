@@ -41,7 +41,10 @@ internal static class Program
             return RuntimeWorker.Run(node, gate, entry, data, resources, nonce).GetAwaiter().GetResult();
         if (args is ["--dev-server", var profile, var petDirectory, .. var tools] && Regex.IsMatch(profile, @"\A[0-9a-f]{64}\z")
             && Path.IsPathFullyQualified(petDirectory) && (tools.Length == 0 || (tools.Length == 2 && tools.All(Path.IsPathFullyQualified))))
+        {
+            PrivateStorage.EnsureProcessTempEnvironment();
             return new Application().Run(new DesktopWindow(profile, devPetAssets: petDirectory, devTools: tools));
+        }
         string? descriptor = null;
         string? descriptorHash = null;
         JsonElement? connection = null;
@@ -89,6 +92,17 @@ internal static class Program
         var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
+        try { PrivateStorage.EnsureProcessTempEnvironment(); }
+        catch (IOException error)
+        {
+            log.Event($"desktop.temp_dir_unavailable {error.Message}");
+            System.Windows.MessageBox.Show(
+                "The system user temporary directory (%LOCALAPPDATA%\\Temp) is unavailable or not writable. Check folder permissions and try again.",
+                "hi harness",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return 1;
+        }
         try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection); }
         catch (Exception error)
         {

@@ -36,7 +36,6 @@
   :is(
     .settings-general-group,
     .settings-group,
-    .background-budget-card,
     :is(.settings-body, .settings-subpage-body) .surface
   ) {
   border: var(--hh-card-border-width) solid var(--border);

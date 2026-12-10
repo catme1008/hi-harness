@@ -100,7 +100,7 @@ import os
                     throw BridgeError(code: "ego_download_failed")
                 }
                 // Foundation removes the download file when this callback returns.
-                let file = FileManager.default.temporaryDirectory.appendingPathComponent("hh-ego-\(UUID().uuidString).dmg")
+                let file = try DesktopTemporaryDirectory.resolve().appendingPathComponent("hh-ego-\(UUID().uuidString).dmg")
                 try FileManager.default.moveItem(at: location, to: file)
                 return file
             }
@@ -199,6 +199,7 @@ import os
     private nonisolated static func run(_ executable: String, _ arguments: [String], error: String) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
+        process.environment = try DesktopTemporaryDirectory.sanitizedProcessEnvironment()
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice

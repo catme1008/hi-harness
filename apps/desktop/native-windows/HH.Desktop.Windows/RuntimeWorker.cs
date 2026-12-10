@@ -59,6 +59,7 @@ internal static class RuntimeWorker
         start.Environment["HH_WINDOWS_SECRET_HELPER"] = Environment.ProcessPath;
         start.Environment.Remove("NODE_OPTIONS");
         start.Environment.Remove("NODE_PATH");
+        PrivateStorage.ApplySystemTempEnvironment(start);
         start.ArgumentList.Add("--import");
         start.ArgumentList.Add(new Uri(Path.GetFullPath(gate)).AbsoluteUri);
         foreach (var arg in new[] { entry, "serve", data, resources, nonce })

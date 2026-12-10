@@ -71,6 +71,7 @@ enum DesktopRelaunch {
         // Reopen only after the normal quit path releases the bundled runtime and its files.
         let helper = Process()
         helper.executableURL = executable
+        helper.environment = try DesktopTemporaryDirectory.sanitizedProcessEnvironment()
         helper.arguments = [command, String(getpid())] + arguments
         try helper.run()
         restartHelper = helper

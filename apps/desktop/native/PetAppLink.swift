@@ -69,13 +69,14 @@ enum PetAppLinkSource {
             total += size
         }
         guard total <= PetFileLimits.assetBytes + 65536 else { throw BridgeError(code: "too_large") }
-        let temporary = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let temporary = try DesktopTemporaryDirectory.resolve().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: temporary) }
         let archive = temporary.appendingPathComponent("pet.zip")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
         process.currentDirectoryURL = root
+        process.environment = try DesktopTemporaryDirectory.sanitizedProcessEnvironment()
         process.arguments = ["-q", "-X", archive.path] + files
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

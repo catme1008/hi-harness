@@ -498,7 +498,7 @@ export function ModelUsagePanel({
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [page]);
   const pageLabels = {
-    'model-usage': t('settings.nav.usage'),
+    'model-usage': t('settings.modelUsage.overview'),
     'usage-details': t('settings.modelUsage.usageDetails'),
     'background-budget': t('budget.taskQuota'),
   };

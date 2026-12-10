@@ -100,6 +100,7 @@ internal sealed class WindowsEgoLite(string workspace)
             "$s.SignerCertificate.Subject -notmatch '(?:^|, )SERIALNUMBER=202543893M(?:,|$)') { exit 1 }; exit 0" })
             verifier.ArgumentList.Add(argument);
         verifier.Environment["HH_EGO_LITE_FILE"] = path;
+        PrivateStorage.ApplySystemTempEnvironment(verifier);
         using var check = Process.Start(verifier) ?? throw new IOException("ego_signature_failed");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         try { await check.WaitForExitAsync(deadline.Token); }

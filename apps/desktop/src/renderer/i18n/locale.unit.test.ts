@@ -74,11 +74,11 @@ test('system language supplies the default and saved changes apply immediately',
     assert.equal(t('desktop.chat.waiting'), 'Queued');
     assert.equal(
       t('desktop.goal.updateDeliveryUnconfirmed'),
-      'Changes saved. Check delivery in the related conversation before taking further action.',
+      'Changes saved. Couldn’t confirm delivery. Check the related chat for the update. Don’t submit the changes again.',
     );
     assert.equal(
       t('desktop.items.statusUnconfirmed', { count: 2 }),
-      'Updates to 2 tasks are unconfirmed. Check their current status before taking further action.',
+      'Couldn’t confirm task updates (2). Check their status before retrying.',
     );
     assert.equal(
       t('desktop.chat.agentPanelFor', { action: 'Open', name: '研发 {count} & <Ops>' }),

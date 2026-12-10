@@ -73,6 +73,9 @@ test(
       await exec('xcrun', [
         'swiftc',
         'apps/desktop/native/DesktopLanguage.swift',
+        'apps/desktop/native/DesktopStorage.swift',
+        'apps/desktop/native/DesktopEdition.swift',
+        'apps/desktop/native/RuntimeLog.swift',
         'apps/desktop/native/DesktopAttachments.swift',
         'tests/desktop/native-attachments.swift',
         '-o',
