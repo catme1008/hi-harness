@@ -168,6 +168,16 @@
 .chat-greeting p + p {
   margin-top: 8px;
 }
+.chat-setup {
+  margin-top: 12px;
+}
+.chat-setup ol {
+  margin: 8px 0 12px;
+  padding-left: 1.2em;
+}
+.chat-setup li + li {
+  margin-top: 4px;
+}
 @media (max-width: 900px) {
   .chat-view.with-artifact {
     width: calc(100% - 24px);

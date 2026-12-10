@@ -567,7 +567,7 @@ export async function assembleRuntime(
   });
   const mainRules = await createPromptService().render({
     id: 'conversation.main-rules',
-    version: '1.23.0',
+    version: '1.24.0',
     variables: {},
   });
   const goalRules = await createPromptService().render({

@@ -1058,9 +1058,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.main-rules',
-    version: '1.23.0',
+    version: '1.24.0',
     status: 'draft',
-    templatePath: 'templates/conversation/main-rules.v1.23.md',
+    templatePath: 'templates/conversation/main-rules.v1.24.md',
     variables: [],
   },
 

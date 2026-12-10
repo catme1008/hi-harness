@@ -2,6 +2,10 @@
 
 A runtime executes the agent and its tools. A model supplies its responses. Both need to be available before a chat can complete.
 
+## Start as a local user
+
+Use the local account. A separate sign-in is optional. Add an API in model settings, then return to Main Chat. After that API is saved, Main Chat can walk you through Codex, Claude Code, Cursor, and Antigravity. A tool stays unavailable until its own installation or login is ready.
+
 ## Pick a starting point
 
 | Your setup                             | First action                                                                       | Check                                            |

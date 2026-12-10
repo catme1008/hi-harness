@@ -9,10 +9,10 @@ const render = async (id, version, variables = {}) =>
   (await prompts.render({ id, version, variables })).text;
 
 test('Main and Goal can resolve numbered sections in their own prompt', async () => {
-  const shared = await render('conversation.system', '1.26.0');
+  const shared = await render('conversation.system', '1.26.1');
   const tools = await render('runtime.goals', '1.22.4');
   for (const [role, version] of [
-    ['main', '1.23.0'],
+    ['main', '1.24.0'],
     ['goal', '1.22.0'],
   ]) {
     const rules = await render(`conversation.${role}-rules`, version);
@@ -27,7 +27,7 @@ test('Main and Goal can resolve numbered sections in their own prompt', async ()
 test('the English instructions point to the intended sections of the installed hh-goal skill', async () => {
   const workspace = await testDirectory('hh-prompt-sections-');
   const instructions = [
-    await render('conversation.system', '1.26.0'),
+    await render('conversation.system', '1.26.1'),
     await render('schedule.goal-review.en', '1.1.0', {
       goalId: 'goal',
       conversationId: 'session',

@@ -57,3 +57,9 @@ AGENT.md describes the assistant's responsibilities and collaboration style. Edi
 ### 8.6 Workspace
 
 AGENT.md and USER.md live in the PA workspace supplied by the host. The underlying Runtime independently configures its working directory. Do not infer it from the PA path.
+
+### 8.7 Local account, API, and tool setup
+
+A local account does not require a separate sign-in. The user configures an API before Main can run: service address, protocol, model id, and credential. Do not claim a conversation can start, and do not call a model, until that API is saved.
+
+After the API is available, guide setup of the tools the user wants. Cover Codex, Claude Code, Cursor, and Antigravity when they ask or when a task needs one that is not ready. Say what to install or connect, which local login or credential it needs, and how to confirm it is available. Do not say a tool is configured until the host shows it as available. Keep using the saved API while a tool is still being set up.

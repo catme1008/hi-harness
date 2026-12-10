@@ -783,7 +783,9 @@ export class CodexDriver implements DriverPort {
         }>('account/read', { refreshToken: false }, 5_000)
         .catch((error: unknown) => {
           // An account lookup can fail independently of configured providers.
-          if (!(error instanceof NativeRpcError)) throw error;
+          // A deadline leaves the same result: keep saved API models and omit native ones.
+          if (!(error instanceof NativeRpcError || error instanceof NativeRpcDeadlineError))
+            throw error;
           return null;
         });
       if (account?.requiresOpenaiAuth !== false && !account?.account)
